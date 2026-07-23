@@ -1,0 +1,41 @@
+version: "2"
+
+linters:
+  # Standard set: errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - errorlint
+    - exhaustive
+    - gocritic
+    - gosec
+    - misspell
+    - revive
+  settings:
+    errcheck:
+      # Usage/diagnostic messages to stderr are best-effort; a failed write
+      # to stderr has no actionable recovery.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    exhaustive:
+      # Protocol switches intentionally route unhandled values through
+      # default cases that return errors.
+      default-signifies-exhaustive: true
+    gosec:
+      config:
+        # Manifests and example store files must be readable by the DSC
+        # engine, which may run as a different user.
+        G301: "0755"
+        G306: "0644"
+  exclusions:
+    rules:
+      # Test helpers routinely ignore errors and use fixed paths.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+
+formatters:
+  enable:
+    - gofumpt

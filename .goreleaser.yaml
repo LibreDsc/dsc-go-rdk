@@ -1,0 +1,53 @@
+# GoReleaser config — dsc-go-rdk is a Resource Development Kit (RDK), 
+# so no binaries are built.
+# The release job only creates a GitHub Release with a grouped changelog.
+# See https://goreleaser.com/customization/
+
+version: 2
+
+project_name: dsc-go-rdk
+
+builds:
+  - skip: true
+
+checksum:
+  disable: true
+
+release:
+  header: |
+    ## dsc-go-rdk
+
+    ### Install
+
+    ```bash
+    go get github.com/LibreDsc/dsc-go-rdk@{{ .Tag }}
+    ```
+
+    ---
+  footer: |
+    **Full Changelog**: https://github.com/LibreDsc/dsc-go-rdk/compare/{{ if .PreviousTag }}{{ .PreviousTag }}...{{ end }}{{ .Tag }}
+
+changelog:
+  use: github
+  sort: asc
+  groups:
+    - title: "Features"
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: "Bug Fixes"
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: "Documentation"
+      regexp: '^.*?docs?(\([[:word:]]+\))??!?:.+$'
+      order: 2
+    - title: "Tests"
+      regexp: '^.*?test(\([[:word:]]+\))??!?:.+$'
+      order: 3
+    - title: "CI/CD"
+      regexp: '^.*?ci(\([[:word:]]+\))??!?:.+$'
+      order: 4
+    - title: "Maintenance"
+      regexp: '^.*?chore(\([[:word:]]+\))??!?:.+$'
+      order: 5
+    - title: "Other"
+      order: 999
