@@ -142,8 +142,8 @@ func (m *Manager) Run(args []string) int {
 		fs.StringVar(&input, "input", "", "JSON instance input")
 		fs.StringVar(&input, "i", "", "JSON instance input (shorthand)")
 	}
-	if op == opSet {
-		fs.BoolVar(&whatIf, "what-if", false, "simulate the set without applying it")
+	if op == opSet || op == opDelete {
+		fs.BoolVar(&whatIf, "what-if", false, "simulate the operation without applying it")
 	}
 	if op == opManifest {
 		fs.StringVar(&outDir, "out-dir", "", "write manifest files into this directory instead of stdout")
@@ -281,7 +281,7 @@ func (m *Manager) usage() {
 	if name == "" {
 		name = "resource"
 	}
-	fmt.Fprintf(m.stderr, "%s - DSC v3 command-based resource", name)
+	fmt.Fprintf(m.stderr, "%s - Microsoft DSC command-based resource", name)
 	if m.description != "" {
 		fmt.Fprintf(m.stderr, ": %s", m.description)
 	}
@@ -291,7 +291,7 @@ func (m *Manager) usage() {
 		selector = " --resource <type>"
 	}
 	fmt.Fprintf(m.stderr, "  %s get|set|test|delete|export%s [--input <json>]\n", name, selector)
-	fmt.Fprintf(m.stderr, "  %s set%s --what-if [--input <json>]\n", name, selector)
+	fmt.Fprintf(m.stderr, "  %s set|delete%s --what-if [--input <json>]\n", name, selector)
 	fmt.Fprintf(m.stderr, "  %s schema%s\n", name, selector)
 	fmt.Fprintf(m.stderr, "  %s manifest [--resource <type>] [--out-dir <dir>]\n", name)
 	if !m.single {

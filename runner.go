@@ -23,7 +23,7 @@ func (r *Resource[T]) run(ctx context.Context, op operation, input json.RawMessa
 	case opSet:
 		return r.runSet(ctx, input, whatIf, out)
 	case opDelete:
-		return r.runDelete(ctx, input)
+		return r.runDelete(ctx, input, whatIf, out)
 	case opExport:
 		return r.runExport(ctx, input, out)
 	default:
@@ -218,13 +218,24 @@ func propertyNames(state any) []string {
 	return names
 }
 
-func (r *Resource[T]) runDelete(ctx context.Context, input json.RawMessage) error {
+func (r *Resource[T]) runDelete(ctx context.Context, input json.RawMessage, whatIf bool, out io.Writer) error {
 	if r.deleter == nil {
 		return NewExitCodeErrorf(ExitError, "resource %s does not implement delete", r.cfg.Type)
 	}
 	instance, err := r.parseInstance(input)
 	if err != nil {
 		return err
+	}
+	if whatIf {
+		if r.whatIfDel == nil {
+			return NewExitCodeErrorf(ExitError, "resource %s does not implement what-if delete", r.cfg.Type)
+		}
+		if err := r.whatIfDel.DeleteWhatIf(ctx, instance); err != nil {
+			return err
+		}
+		// In what-if mode the engine parses stdout as a delete result
+		// document; an empty object means the delete would succeed.
+		return writeJSONLine(out, struct{}{})
 	}
 	// Delete writes nothing to stdout.
 	return r.deleter.Delete(ctx, instance)

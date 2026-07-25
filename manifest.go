@@ -12,19 +12,23 @@ const ManifestSchemaURI = "https://aka.ms/dsc/schemas/v3/bundled/resource/manife
 // Manifest is the *.dsc.resource.json document that makes a resource
 // discoverable by the DSC engine.
 type Manifest struct {
-	SchemaURI   string              `json:"$schema"`
-	Type        string              `json:"type"`
-	Version     string              `json:"version"`
-	Description string              `json:"description,omitempty"`
-	Tags        []string            `json:"tags,omitempty"`
-	Get         *ManifestMethod     `json:"get,omitempty"`
-	Set         *ManifestSetMethod  `json:"set,omitempty"`
-	WhatIf      *ManifestSetMethod  `json:"whatIf,omitempty"`
-	Test        *ManifestTestMethod `json:"test,omitempty"`
-	Delete      *ManifestMethod     `json:"delete,omitempty"`
-	Export      *ManifestMethod     `json:"export,omitempty"`
-	ExitCodes   map[string]string   `json:"exitCodes,omitempty"`
-	Schema      *ManifestSchema     `json:"schema,omitempty"`
+	SchemaURI   string             `json:"$schema"`
+	Type        string             `json:"type"`
+	Version     string             `json:"version"`
+	Description string             `json:"description,omitempty"`
+	Tags        []string           `json:"tags,omitempty"`
+	Get         *ManifestMethod    `json:"get,omitempty"`
+	Set         *ManifestSetMethod `json:"set,omitempty"`
+	// WhatIf is the deprecated dedicated what-if method. The engine warns
+	// when it is used; generated manifests advertise what-if support through
+	// a [WhatIfArg] in the set (and delete) args instead. The field remains
+	// so hand-written manifests still round-trip.
+	WhatIf    *ManifestSetMethod  `json:"whatIf,omitempty"`
+	Test      *ManifestTestMethod `json:"test,omitempty"`
+	Delete    *ManifestMethod     `json:"delete,omitempty"`
+	Export    *ManifestMethod     `json:"export,omitempty"`
+	ExitCodes map[string]string   `json:"exitCodes,omitempty"`
+	Schema    *ManifestSchema     `json:"schema,omitempty"`
 }
 
 // ManifestMethod describes how the engine invokes one operation.
@@ -40,6 +44,11 @@ type ManifestSetMethod struct {
 	ImplementsPretest bool   `json:"implementsPretest,omitempty"`
 	HandlesExist      bool   `json:"handlesExist,omitempty"`
 	Return            string `json:"return,omitempty"`
+	// WhatIfReturn overrides Return when the engine runs set in what-if mode
+	// (manifest key "whatIfReturns"). Generated manifests leave it empty:
+	// what-if output has the same shape as regular set output, and the engine
+	// falls back to Return.
+	WhatIfReturn string `json:"whatIfReturns,omitempty"`
 }
 
 // ManifestTestMethod is ManifestMethod plus the test return kind.
@@ -55,15 +64,21 @@ type ManifestSchema struct {
 }
 
 // Arg is one entry of a method's args array: either a plain string or a
-// tagged object such as {"jsonInputArg": "--input", "mandatory": true}.
+// tagged object such as {"jsonInputArg": "--input", "mandatory": true} or
+// {"whatIfArg": "--what-if"}.
 type Arg struct {
 	str       string
 	jsonInput *jsonInputArg
+	whatIf    *whatIfArg
 }
 
 type jsonInputArg struct {
 	JSONInputArg string `json:"jsonInputArg"`
 	Mandatory    bool   `json:"mandatory,omitempty"`
+}
+
+type whatIfArg struct {
+	WhatIfArg string `json:"whatIfArg"`
 }
 
 // StringArg builds a plain string argument.
@@ -75,26 +90,47 @@ func JSONInputArg(name string, mandatory bool) Arg {
 	return Arg{jsonInput: &jsonInputArg{JSONInputArg: name, Mandatory: mandatory}}
 }
 
-// MarshalJSON emits the string or the tagged object form.
-func (a Arg) MarshalJSON() ([]byte, error) {
-	if a.jsonInput != nil {
-		return json.Marshal(a.jsonInput)
-	}
-	return json.Marshal(a.str)
+// WhatIfArg builds the argument object telling the engine the operation
+// natively supports what-if mode: the engine appends the named flag when it
+// invokes the operation under `dsc config set --what-if`.
+func WhatIfArg(name string) Arg {
+	return Arg{whatIf: &whatIfArg{WhatIfArg: name}}
 }
 
-// UnmarshalJSON accepts both forms, for round-tripping manifests.
+// MarshalJSON emits the string or the tagged object form.
+func (a Arg) MarshalJSON() ([]byte, error) {
+	switch {
+	case a.jsonInput != nil:
+		return json.Marshal(a.jsonInput)
+	case a.whatIf != nil:
+		return json.Marshal(a.whatIf)
+	default:
+		return json.Marshal(a.str)
+	}
+}
+
+// UnmarshalJSON accepts all forms, for round-tripping manifests.
 func (a *Arg) UnmarshalJSON(data []byte) error {
+	*a = Arg{}
 	if len(data) > 0 && data[0] == '"' {
-		a.jsonInput = nil
 		return json.Unmarshal(data, &a.str)
 	}
-	var obj jsonInputArg
-	if err := json.Unmarshal(data, &obj); err != nil {
+	var probe struct {
+		JSONInputArg *string `json:"jsonInputArg"`
+		Mandatory    bool    `json:"mandatory"`
+		WhatIfArg    *string `json:"whatIfArg"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
 		return fmt.Errorf("unsupported manifest arg %s: %w", string(data), err)
 	}
-	a.str = ""
-	a.jsonInput = &obj
+	switch {
+	case probe.JSONInputArg != nil:
+		a.jsonInput = &jsonInputArg{JSONInputArg: *probe.JSONInputArg, Mandatory: probe.Mandatory}
+	case probe.WhatIfArg != nil:
+		a.whatIf = &whatIfArg{WhatIfArg: *probe.WhatIfArg}
+	default:
+		return fmt.Errorf("unsupported manifest arg %s", string(data))
+	}
 	return nil
 }
 
@@ -152,25 +188,19 @@ func (r *Resource[T]) buildManifest(executable string, multi bool) *Manifest {
 	}
 
 	if r.settable() {
+		setArgs := methodArgs(opSet, r.cfg.Type, multi, true, true)
+		if r.whatIf != nil {
+			// The whatIfArg entry both advertises native what-if capability
+			// and names the flag the engine appends in what-if mode. It
+			// replaces the deprecated dedicated whatIf method.
+			setArgs = append(setArgs, WhatIfArg("--what-if"))
+		}
 		m.Set = &ManifestSetMethod{
 			Executable:        executable,
-			Args:              methodArgs(opSet, r.cfg.Type, multi, true, true),
+			Args:              setArgs,
 			ImplementsPretest: r.cfg.ImplementsPretest,
 			HandlesExist:      r.cfg.HandlesExist,
 			Return:            setReturnString(r.cfg.SetReturn),
-		}
-	}
-	if r.whatIf != nil {
-		// whatIf reuses the set operation with --what-if; its return field is
-		// required by the manifest schema.
-		ret := setReturnString(r.cfg.SetReturn)
-		if ret == "" {
-			ret = "state"
-		}
-		m.WhatIf = &ManifestSetMethod{
-			Executable: executable,
-			Args:       methodArgs(opSet, r.cfg.Type, multi, true, true, "--what-if"),
-			Return:     ret,
 		}
 	}
 	if r.hasTest() {
@@ -181,9 +211,13 @@ func (r *Resource[T]) buildManifest(executable string, multi bool) *Manifest {
 		}
 	}
 	if r.deleter != nil {
+		deleteArgs := methodArgs(opDelete, r.cfg.Type, multi, true, true)
+		if r.whatIfDel != nil {
+			deleteArgs = append(deleteArgs, WhatIfArg("--what-if"))
+		}
 		m.Delete = &ManifestMethod{
 			Executable: executable,
-			Args:       methodArgs(opDelete, r.cfg.Type, multi, true, true),
+			Args:       deleteArgs,
 		}
 	}
 	if r.porter != nil {

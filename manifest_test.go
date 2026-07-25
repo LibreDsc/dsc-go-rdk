@@ -61,19 +61,19 @@ func TestManifestFullCapabilitiesSingleMode(t *testing.T) {
 	if set["return"] != "stateAndDiff" {
 		t.Errorf("set.return = %v", set["return"])
 	}
-	whatIf := doc["whatIf"].(map[string]any)
-	if whatIf["return"] != "stateAndDiff" {
-		t.Errorf("whatIf.return = %v (required field)", whatIf["return"])
-	}
-	wiArgs := whatIf["args"].([]any)
-	foundWhatIfFlag := false
-	for _, a := range wiArgs {
-		if a == "--what-if" {
-			foundWhatIfFlag = true
+	// Native what-if is advertised through a whatIfArg entry in the set
+	// args, not the deprecated dedicated whatIf method.
+	foundWhatIfArg := false
+	for _, a := range set["args"].([]any) {
+		if obj, ok := a.(map[string]any); ok && obj["whatIfArg"] == "--what-if" {
+			foundWhatIfArg = true
 		}
 	}
-	if !foundWhatIfFlag {
-		t.Error("whatIf args missing --what-if")
+	if !foundWhatIfArg {
+		t.Error("set args missing whatIfArg entry")
+	}
+	if _, ok := doc["whatIf"]; ok {
+		t.Error("deprecated whatIf method must not be emitted")
 	}
 
 	// no Testable and no SynthesizeTest: test must be absent
@@ -89,8 +89,9 @@ func TestManifestFullCapabilitiesSingleMode(t *testing.T) {
 		t.Errorf("export jsonInputArg must be non-mandatory: %v", expLast)
 	}
 
-	// structural invariants
-	for _, method := range []string{"get", "set", "whatIf", "delete", "export"} {
+	// structural invariants: one jsonInputArg everywhere, plus the whatIfArg
+	// on set for this WhatIfSettable handler
+	for method, want := range map[string]int{"get": 1, "set": 2, "delete": 1, "export": 1} {
 		spec := doc[method].(map[string]any)
 		count := 0
 		for _, a := range spec["args"].([]any) {
@@ -98,8 +99,8 @@ func TestManifestFullCapabilitiesSingleMode(t *testing.T) {
 				count++
 			}
 		}
-		if count != 1 {
-			t.Errorf("%s has %d object args, want exactly 1", method, count)
+		if count != want {
+			t.Errorf("%s has %d object args, want %d", method, count, want)
 		}
 	}
 	for key := range doc["exitCodes"].(map[string]any) {
@@ -159,6 +160,22 @@ func TestManifestSynthesizedTestAdvertised(t *testing.T) {
 	}
 }
 
+func TestManifestWhatIfDeletableAdvertisesDeleteArg(t *testing.T) {
+	h := whatIfDeleteHandler{whatIfHandler{newKVHandler(nil)}}
+	r := kvResource(t, h, ResourceConfig{SetReturn: SetReturnState})
+	doc := manifestJSON(t, r.Manifest("kvstore"))
+	del := doc["delete"].(map[string]any)
+	found := false
+	for _, a := range del["args"].([]any) {
+		if obj, ok := a.(map[string]any); ok && obj["whatIfArg"] == "--what-if" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("delete args missing whatIfArg entry")
+	}
+}
+
 func TestManifestFileName(t *testing.T) {
 	if got := ManifestFileName("MyOrg.Example/KeyValue"); got != "myorg.example.keyvalue.dsc.resource.json" {
 		t.Errorf("ManifestFileName = %q", got)
@@ -166,12 +183,12 @@ func TestManifestFileName(t *testing.T) {
 }
 
 func TestArgRoundTrip(t *testing.T) {
-	original := []Arg{StringArg("get"), JSONInputArg("--input", true)}
+	original := []Arg{StringArg("get"), JSONInputArg("--input", true), WhatIfArg("--what-if")}
 	data, err := json.Marshal(original)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != `["get",{"jsonInputArg":"--input","mandatory":true}]` {
+	if string(data) != `["get",{"jsonInputArg":"--input","mandatory":true},{"whatIfArg":"--what-if"}]` {
 		t.Errorf("marshal = %s", data)
 	}
 	var back []Arg

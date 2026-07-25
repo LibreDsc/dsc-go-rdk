@@ -32,8 +32,11 @@
 //
 // The handler declares capabilities by implementing interfaces: [Gettable]
 // (required), [Settable], [Testable], [Deletable], [Exportable],
-// [WhatIfSettable], and the escape hatches [SettableWithDiff]. The generated
-// manifest advertises exactly the capabilities the handler implements.
+// [WhatIfSettable], [WhatIfDeletable], and the escape hatches
+// [SettableWithDiff]. The generated manifest advertises exactly the
+// capabilities the handler implements; native what-if support is declared
+// with a whatIfArg entry in the set/delete args (requires DSC v3.2 or later,
+// which replaced the deprecated dedicated whatIf method).
 //
 // Multiple resources can also be hosted in a single binary via [NewManager]
 // and [Register]; the engine then selects a resource with --resource.

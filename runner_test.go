@@ -99,6 +99,11 @@ func (h whatIfHandler) SetWhatIf(_ context.Context, desired kvState) (kvState, e
 	return kvState{Key: desired.Key, Value: desired.Value}, nil
 }
 
+// whatIfDeleteHandler adds DeleteWhatIf on top of SetWhatIf.
+type whatIfDeleteHandler struct{ whatIfHandler }
+
+func (h whatIfDeleteHandler) DeleteWhatIf(_ context.Context, _ kvState) error { return nil }
+
 func kvResource(t *testing.T, handler Gettable[kvState], cfg ResourceConfig) *Resource[kvState] {
 	t.Helper()
 	if cfg.Type == "" {
@@ -324,6 +329,28 @@ func TestRunSetWhatIfUnsupported(t *testing.T) {
 	r := kvResource(t, newKVHandler(nil), ResourceConfig{SetReturn: SetReturnState})
 	if _, err := runOp(t, r, opSet, `{"key":"a"}`, true); err == nil {
 		t.Fatal("expected error for unsupported what-if")
+	}
+}
+
+func TestRunDeleteWhatIf(t *testing.T) {
+	h := whatIfDeleteHandler{whatIfHandler{newKVHandler(map[string]string{"a": "1"})}}
+	r := kvResource(t, h, ResourceConfig{SetReturn: SetReturnState})
+	out, err := runOp(t, r, opDelete, `{"key":"a"}`, true)
+	if err != nil {
+		t.Fatalf("what-if delete: %v", err)
+	}
+	if got := strings.TrimSpace(out); got != "{}" {
+		t.Errorf("what-if delete output = %q, want {}", got)
+	}
+	if _, ok := h.store["a"]; !ok {
+		t.Error("what-if delete removed the instance")
+	}
+}
+
+func TestRunDeleteWhatIfUnsupported(t *testing.T) {
+	r := kvResource(t, newKVHandler(map[string]string{"a": "1"}), ResourceConfig{})
+	if _, err := runOp(t, r, opDelete, `{"key":"a"}`, true); err == nil {
+		t.Fatal("expected error for unsupported what-if delete")
 	}
 }
 
