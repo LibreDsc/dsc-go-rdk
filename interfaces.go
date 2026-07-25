@@ -27,8 +27,10 @@ type SettableWithDiff[T any] interface {
 
 // WhatIfSettable adds native what-if support to a settable handler:
 // SetWhatIf must return the state that Set would produce, without changing
-// anything. Resources without it still work under `dsc config set --what-if`
-// via the engine's synthetic what-if.
+// anything. The manifest advertises it with a whatIfArg entry in the set
+// args, so the engine invokes `set --what-if` directly. Resources without it
+// still work under `dsc config set --what-if` via the engine's synthetic
+// what-if.
 type WhatIfSettable[T any] interface {
 	Settable[T]
 	SetWhatIf(ctx context.Context, desired T) (T, error)
@@ -45,6 +47,18 @@ type Testable[T any] interface {
 // (no error).
 type Deletable[T any] interface {
 	Delete(ctx context.Context, instance T) error
+}
+
+// WhatIfDeletable adds native what-if support to a deletable handler:
+// DeleteWhatIf must verify that Delete would succeed for the instance,
+// without changing anything. The manifest advertises it with a whatIfArg
+// entry in the delete args; the runner then answers `delete --what-if` with
+// an empty result document. Resources without it still work under
+// `dsc config set --what-if` via the engine's synthetic what-if (a test
+// invocation).
+type WhatIfDeletable[T any] interface {
+	Deletable[T]
+	DeleteWhatIf(ctx context.Context, instance T) error
 }
 
 // Exportable enumerates all instances of the resource. filter is the parsed

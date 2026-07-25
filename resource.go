@@ -74,15 +74,16 @@ type ResourceConfig struct {
 // [MustResource]; host it with [Resource.Main] (single-resource binary) or
 // [Register] on a [Manager] (multi-resource binary).
 type Resource[T any] struct {
-	cfg     ResourceConfig
-	getter  Gettable[T]
-	setter  Settable[T]
-	diffSet SettableWithDiff[T]
-	whatIf  WhatIfSettable[T]
-	tester  Testable[T]
-	deleter Deletable[T]
-	porter  Exportable[T]
-	schema  any
+	cfg       ResourceConfig
+	getter    Gettable[T]
+	setter    Settable[T]
+	diffSet   SettableWithDiff[T]
+	whatIf    WhatIfSettable[T]
+	tester    Testable[T]
+	deleter   Deletable[T]
+	whatIfDel WhatIfDeletable[T]
+	porter    Exportable[T]
+	schema    any
 }
 
 // NewResource validates cfg, generates the instance schema, and discovers
@@ -111,6 +112,7 @@ func NewResource[T any](handler Gettable[T], cfg ResourceConfig) (*Resource[T], 
 	r.whatIf, _ = handler.(WhatIfSettable[T])
 	r.tester, _ = handler.(Testable[T])
 	r.deleter, _ = handler.(Deletable[T])
+	r.whatIfDel, _ = handler.(WhatIfDeletable[T])
 	r.porter, _ = handler.(Exportable[T])
 
 	if cfg.SetReturn != SetReturnNone && !r.settable() {
@@ -120,7 +122,7 @@ func NewResource[T any](handler Gettable[T], cfg ResourceConfig) (*Resource[T], 
 		return nil, fmt.Errorf("dsc: %s: HandlesExist/ImplementsPretest require a settable handler", cfg.Type)
 	}
 	if r.whatIf != nil && cfg.SetReturn == SetReturnNone {
-		return nil, fmt.Errorf("dsc: %s: WhatIfSettable requires SetReturn (the manifest whatIf method must declare a return kind)", cfg.Type)
+		return nil, fmt.Errorf("dsc: %s: WhatIfSettable requires SetReturn (in what-if mode the engine reads the simulated state from set's declared return kind)", cfg.Type)
 	}
 	if cfg.SynthesizeTest && r.tester != nil {
 		return nil, fmt.Errorf("dsc: %s: SynthesizeTest conflicts with the handler's own Testable implementation", cfg.Type)
