@@ -231,16 +231,26 @@ func TestDscTagErrors(t *testing.T) {
 		generate func() (map[string]any, error)
 		want     []string
 	}{
-		{"unknown option", func() (map[string]any, error) { return GenerateSchema[unknownOption](SchemaOptions{}) },
-			[]string{"unknownOption.Name", `unknown dsc tag option "readOnyl"`, "required, optional, readOnly, writeOnly, openEnum"}},
-		{"required and optional", func() (map[string]any, error) { return GenerateSchema[requiredAndOptional](SchemaOptions{}) },
-			[]string{"requiredAndOptional.Name", "required and optional"}},
-		{"readOnly and writeOnly", func() (map[string]any, error) { return GenerateSchema[readAndWrite](SchemaOptions{}) },
-			[]string{"readAndWrite.Name", "readOnly and writeOnly"}},
-		{"openEnum without enum", func() (map[string]any, error) { return GenerateSchema[openWithoutEnum](SchemaOptions{}) },
-			[]string{"openWithoutEnum.Name", "openEnum", "enum tag"}},
-		{"in a nested struct", func() (map[string]any, error) { return GenerateSchema[nestedBad](SchemaOptions{}) },
-			[]string{"Value", `unknown dsc tag option "secret"`}},
+		{
+			"unknown option", func() (map[string]any, error) { return GenerateSchema[unknownOption](SchemaOptions{}) },
+			[]string{"unknownOption.Name", `unknown dsc tag option "readOnyl"`, "required, optional, readOnly, writeOnly, openEnum"},
+		},
+		{
+			"required and optional", func() (map[string]any, error) { return GenerateSchema[requiredAndOptional](SchemaOptions{}) },
+			[]string{"requiredAndOptional.Name", "required and optional"},
+		},
+		{
+			"readOnly and writeOnly", func() (map[string]any, error) { return GenerateSchema[readAndWrite](SchemaOptions{}) },
+			[]string{"readAndWrite.Name", "readOnly and writeOnly"},
+		},
+		{
+			"openEnum without enum", func() (map[string]any, error) { return GenerateSchema[openWithoutEnum](SchemaOptions{}) },
+			[]string{"openWithoutEnum.Name", "openEnum", "enum tag"},
+		},
+		{
+			"in a nested struct", func() (map[string]any, error) { return GenerateSchema[nestedBad](SchemaOptions{}) },
+			[]string{"Value", `unknown dsc tag option "secret"`},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

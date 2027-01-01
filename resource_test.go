@@ -100,19 +100,32 @@ func TestNewResourceExportFilterValidation(t *testing.T) {
 		mutate  func(cfg *ResourceConfig)
 		wantErr string // empty: must succeed
 	}{
-		{"engine filter without export", getOnly{newKVHandler(nil)},
-			func(c *ResourceConfig) { c.ExportFilter = ExportFilterEngine }, "require an Exportable handler"},
-		{"native filter without export", getOnly{newKVHandler(nil)},
-			func(c *ResourceConfig) { c.ExportFilter = ExportFilterNative }, "require an Exportable handler"},
-		{"filter schema without export", getOnly{newKVHandler(nil)},
-			func(c *ResourceConfig) { c.ExportSchema = filterSchema }, "require an Exportable handler"},
-		{"filter schema with engine filtering", newKVHandler(nil),
-			func(c *ResourceConfig) { c.ExportFilter = ExportFilterEngine; c.ExportSchema = filterSchema }, "conflicts with ExportFilterEngine"},
+		{
+			"engine filter without export",
+			getOnly{newKVHandler(nil)},
+			func(c *ResourceConfig) { c.ExportFilter = ExportFilterEngine }, "require an Exportable handler",
+		},
+		{
+			"native filter without export",
+			getOnly{newKVHandler(nil)},
+			func(c *ResourceConfig) { c.ExportFilter = ExportFilterNative }, "require an Exportable handler",
+		},
+		{
+			"filter schema without export",
+			getOnly{newKVHandler(nil)},
+			func(c *ResourceConfig) { c.ExportSchema = filterSchema }, "require an Exportable handler",
+		},
+		{
+			"filter schema with engine filtering", newKVHandler(nil),
+			func(c *ResourceConfig) { c.ExportFilter = ExportFilterEngine; c.ExportSchema = filterSchema }, "conflicts with ExportFilterEngine",
+		},
 		{"engine filter", newKVHandler(nil), func(c *ResourceConfig) { c.ExportFilter = ExportFilterEngine }, ""},
 		{"native filter", newKVHandler(nil), func(c *ResourceConfig) { c.ExportFilter = ExportFilterNative }, ""},
 		{"filter schema alone", newKVHandler(nil), func(c *ResourceConfig) { c.ExportSchema = filterSchema }, ""},
-		{"filter schema with native filter", newKVHandler(nil),
-			func(c *ResourceConfig) { c.ExportFilter = ExportFilterNative; c.ExportSchema = filterSchema }, ""},
+		{
+			"filter schema with native filter", newKVHandler(nil),
+			func(c *ResourceConfig) { c.ExportFilter = ExportFilterNative; c.ExportSchema = filterSchema }, "",
+		},
 		{"no declaration on a get-only handler", getOnly{newKVHandler(nil)}, func(*ResourceConfig) {}, ""},
 	}
 	for _, tt := range tests {
