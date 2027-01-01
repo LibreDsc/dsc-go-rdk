@@ -51,18 +51,33 @@ type Deletable[T any] interface {
 
 // WhatIfDeletable adds native what-if support to a deletable handler:
 // DeleteWhatIf must verify that Delete would succeed for the instance,
-// without changing anything. The manifest advertises it with a whatIfArg
-// entry in the delete args; the runner then answers `delete --what-if` with
-// an empty result document. Resources without it still work under
-// `dsc config set --what-if` via the engine's synthetic what-if (a test
-// invocation).
+// without changing anything, and return messages describing what Delete
+// would do (for example "Would delete user alice@example.com"). Return no
+// messages when Delete would be a no-op because the instance is absent.
+//
+// The manifest advertises it with a whatIfArg entry in the delete args; the
+// runner answers `delete --what-if` with the messages under _metadata.whatIf,
+// which is the only place the engine reports a native delete prediction (it
+// does not compare states for a native what-if delete). Resources without it
+// still work under `dsc config set --what-if` via the engine's synthetic
+// what-if (a test invocation).
 type WhatIfDeletable[T any] interface {
 	Deletable[T]
-	DeleteWhatIf(ctx context.Context, instance T) error
+	DeleteWhatIf(ctx context.Context, instance T) ([]string, error)
 }
 
 // Exportable enumerates all instances of the resource. filter is the parsed
 // input when the caller provided one, and the zero value otherwise.
 type Exportable[T any] interface {
 	Export(ctx context.Context, filter T) ([]T, error)
+}
+
+// ExportNamer is an optional interface for state types (implemented on T or
+// *T). When present, export output carries the returned string as the
+// canonical _name property, which the engine uses as the name of the
+// exported instance instead of a generated "<Type>-<index>" name. Return an
+// empty string to fall back to the generated name. The library makes repeated
+// names unique within one export.
+type ExportNamer interface {
+	ExportName() string
 }

@@ -3,6 +3,7 @@ package dsc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -53,7 +54,7 @@ func (r *Resource[T]) runGet(ctx context.Context, input json.RawMessage, out io.
 	if err != nil {
 		return err
 	}
-	return writeJSONLine(out, actual)
+	return writeState(out, actual, inputMetadata(input))
 }
 
 func (r *Resource[T]) runTest(ctx context.Context, input json.RawMessage, out io.Writer) error {
@@ -78,7 +79,7 @@ func (r *Resource[T]) runTest(ctx context.Context, input json.RawMessage, out io
 		// specify are never compared, regardless of omitempty tagging.
 		result = TestResult[T]{
 			ActualState:         actual,
-			DifferingProperties: CompareStates(input, actual),
+			DifferingProperties: withoutWriteOnly(CompareStates(input, actual), r.schema),
 		}
 	default:
 		return NewExitCodeErrorf(ExitError, "resource %s does not implement test", r.cfg.Type)
@@ -88,6 +89,7 @@ func (r *Resource[T]) runTest(ctx context.Context, input json.RawMessage, out io
 	if err != nil {
 		return err
 	}
+	echoMetadata(state, inputMetadata(input))
 	if err := writeJSONLine(out, state); err != nil {
 		return err
 	}
@@ -129,13 +131,16 @@ func (r *Resource[T]) runSet(ctx context.Context, input json.RawMessage, whatIf 
 		}
 	}
 
+	// The after state echoes the input's _metadata in what-if mode too: the
+	// engine reads the simulated state from the same output.
+	metadata := inputMetadata(input)
 	switch r.cfg.SetReturn {
 	case SetReturnNone:
 		return nil
 	case SetReturnState:
-		return writeJSONLine(out, result.AfterState)
+		return writeState(out, result.AfterState, metadata)
 	case SetReturnStateAndDiff:
-		if err := writeJSONLine(out, result.AfterState); err != nil {
+		if err := writeState(out, result.AfterState, metadata); err != nil {
 			return err
 		}
 		changed := result.ChangedProperties
@@ -189,6 +194,35 @@ func (r *Resource[T]) changedProperties(ctx context.Context, desired, after T, w
 	return CompareAllStates(current, after)
 }
 
+// withoutWriteOnly drops the properties the instance schema marks writeOnly
+// from a list of differing properties. The actual state never carries a
+// write-only property, so the synthesized test cannot compare it; the
+// engine's synthetic test skips such properties the same way.
+func withoutWriteOnly(differing []string, schema any) []string {
+	if len(differing) == 0 {
+		return differing
+	}
+	data, err := json.Marshal(schema)
+	if err != nil {
+		return differing
+	}
+	var doc struct {
+		Properties map[string]struct {
+			WriteOnly bool `json:"writeOnly"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return differing
+	}
+	kept := differing[:0:0]
+	for _, name := range differing {
+		if !doc.Properties[name].WriteOnly {
+			kept = append(kept, name)
+		}
+	}
+	return kept
+}
+
 // stateExists reports whether a state's JSON form claims existence: true
 // unless it carries _exist:false.
 func stateExists(state any) bool {
@@ -196,7 +230,7 @@ func stateExists(state any) bool {
 	if !ok {
 		return true
 	}
-	raw, present := m["_exist"]
+	raw, present := m[existProperty]
 	return !present || strings.TrimSpace(string(raw)) != "false"
 }
 
@@ -230,12 +264,14 @@ func (r *Resource[T]) runDelete(ctx context.Context, input json.RawMessage, what
 		if r.whatIfDel == nil {
 			return NewExitCodeErrorf(ExitError, "resource %s does not implement what-if delete", r.cfg.Type)
 		}
-		if err := r.whatIfDel.DeleteWhatIf(ctx, instance); err != nil {
+		messages, err := r.whatIfDel.DeleteWhatIf(ctx, instance)
+		if err != nil {
 			return err
 		}
 		// In what-if mode the engine parses stdout as a delete result
-		// document; an empty object means the delete would succeed.
-		return writeJSONLine(out, struct{}{})
+		// document and reports _metadata.whatIf as the prediction; an empty
+		// object means the delete would change nothing.
+		return writeJSONLine(out, deleteWhatIfResult(messages))
 	}
 	// Delete writes nothing to stdout.
 	return r.deleter.Delete(ctx, instance)
@@ -245,18 +281,116 @@ func (r *Resource[T]) runExport(ctx context.Context, input json.RawMessage, out 
 	if r.porter == nil {
 		return NewExitCodeErrorf(ExitError, "resource %s does not implement export", r.cfg.Type)
 	}
-	filter, err := r.parseInstance(input)
+	states, err := r.exportStates(ctx, input)
 	if err != nil {
 		return err
 	}
-	instances, err := r.porter.Export(ctx, filter)
-	if err != nil {
-		return err
-	}
-	for _, instance := range instances {
-		if err := writeJSONLine(out, instance); err != nil {
+	for _, state := range states {
+		if err := writeJSONLine(out, state); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// deleteWhatIfResult builds the delete result document for what-if mode.
+func deleteWhatIfResult(messages []string) map[string]any {
+	if len(messages) == 0 {
+		return map[string]any{}
+	}
+	return map[string]any{metadataProperty: map[string]any{"whatIf": messages}}
+}
+
+func (r *Resource[T]) exportable() bool { return r.porter != nil }
+
+// exportStates runs Export and returns every instance as a JSON object. When
+// the state type implements [ExportNamer], each object carries the canonical
+// _name property; repeated names get a numeric suffix so the exported
+// document never holds two instances with the same type and name.
+func (r *Resource[T]) exportStates(ctx context.Context, filter json.RawMessage) ([]map[string]any, error) {
+	if r.porter == nil {
+		return nil, NewExitCodeErrorf(ExitError, "resource %s does not implement export", r.cfg.Type)
+	}
+	parsed, err := r.parseInstance(filter)
+	if err != nil {
+		return nil, err
+	}
+	instances, err := r.porter.Export(ctx, parsed)
+	if err != nil {
+		return nil, err
+	}
+
+	states := make([]map[string]any, 0, len(instances))
+	names := newUniqueNames()
+	for i := range instances {
+		state, err := stateToMap(instances[i])
+		if err != nil {
+			return nil, err
+		}
+		if name := exportName(&instances[i]); name != "" {
+			state[nameProperty] = escapeInstanceName(names.claim(name))
+		}
+		states = append(states, state)
+	}
+	return states, nil
+}
+
+// escapeInstanceName makes a name safe as the name of an instance in a
+// configuration document. The engine evaluates a name that starts with "[" as
+// an expression, so a literal name such as "[prod] etl" would make the whole
+// exported document fail to parse when it is used. A doubled bracket marks a
+// literal; the engine strips one of them again. The engine escapes exported
+// property values itself, but not the name it takes from _name.
+func escapeInstanceName(name string) string {
+	// The expression grammar skips leading spaces and newlines.
+	start := len(name) - len(strings.TrimLeft(name, " \n"))
+	if !strings.HasPrefix(name[start:], "[") {
+		return name
+	}
+	return name[:start] + "[" + name[start:]
+}
+
+// uniqueNames hands out instance names for one export. The engine rejects a
+// configuration document that holds two instances of a type with the same
+// name, so a repeated name gets a numeric suffix: "web", "web (2)", "web (3)".
+type uniqueNames struct {
+	used map[string]bool
+	// next remembers, per base name, the first suffix not tried yet, so many
+	// instances with one name stay linear.
+	next map[string]int
+}
+
+func newUniqueNames() *uniqueNames {
+	return &uniqueNames{used: make(map[string]bool), next: make(map[string]int)}
+}
+
+// claim returns base, or base with the lowest free numeric suffix when base
+// is already taken, and marks the result as used.
+func (u *uniqueNames) claim(base string) string {
+	name := base
+	if u.used[name] {
+		n := max(u.next[base], 2)
+		for {
+			name = fmt.Sprintf("%s (%d)", base, n)
+			n++
+			if !u.used[name] {
+				break
+			}
+		}
+		u.next[base] = n
+	}
+	u.used[name] = true
+	return name
+}
+
+// exportName returns the instance's [ExportNamer] name, checking both *T and
+// T for the method. It returns "" when the type does not implement it.
+func exportName[T any](instance *T) string {
+	if namer, ok := any(instance).(ExportNamer); ok {
+		return namer.ExportName()
+	}
+	if namer, ok := any(*instance).(ExportNamer); ok {
+		return namer.ExportName()
+	}
+	return ""
 }

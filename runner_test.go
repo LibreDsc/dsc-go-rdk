@@ -102,7 +102,9 @@ func (h whatIfHandler) SetWhatIf(_ context.Context, desired kvState) (kvState, e
 // whatIfDeleteHandler adds DeleteWhatIf on top of SetWhatIf.
 type whatIfDeleteHandler struct{ whatIfHandler }
 
-func (h whatIfDeleteHandler) DeleteWhatIf(_ context.Context, _ kvState) error { return nil }
+func (h whatIfDeleteHandler) DeleteWhatIf(_ context.Context, _ kvState) ([]string, error) {
+	return nil, nil
+}
 
 func kvResource(t *testing.T, handler Gettable[kvState], cfg ResourceConfig) *Resource[kvState] {
 	t.Helper()

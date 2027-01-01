@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 
 	dsc "github.com/LibreDsc/dsc-go-rdk"
 )
@@ -23,9 +24,13 @@ type KeyValue struct {
 	Value string `json:"value,omitempty" description:"The value stored under the key."`
 }
 
-// Handler implements Gettable, Settable, Deletable, and Exportable over a
-// JSON file. It deliberately implements no Testable so the example exercises
-// the engine's synthetic test.
+// ExportName names an exported instance after its key. Without it the engine
+// would call the instances KeyValue-0, KeyValue-1, and so on.
+func (k KeyValue) ExportName() string { return k.Key }
+
+// Handler implements Gettable, Settable, Deletable, WhatIfDeletable, and
+// Exportable over a JSON file. It deliberately implements no Testable so the
+// example exercises the engine's synthetic test.
 type Handler struct{}
 
 // storePath returns the backing file: $KVSTORE_PATH or a fixed file in the
@@ -110,15 +115,39 @@ func (Handler) Delete(_ context.Context, in KeyValue) error {
 	return save(store)
 }
 
-// Export enumerates every key-value pair in the store as an instance.
+// DeleteWhatIf reports what Delete would do without touching the store. The
+// message is the engine's only source for the prediction of a delete, so it
+// says which instance would go; an absent key needs no message.
+func (Handler) DeleteWhatIf(_ context.Context, in KeyValue) ([]string, error) {
+	if in.Key == "" {
+		return nil, dsc.NewExitCodeErrorf(dsc.ExitInvalidInput, "key is required")
+	}
+	store, err := load()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := store[in.Key]; !ok {
+		return nil, nil
+	}
+	return []string{fmt.Sprintf("Would delete key %q from %s", in.Key, storePath())}, nil
+}
+
+// Export enumerates every key-value pair in the store as an instance, in key
+// order. It ignores the filter argument: the resource declares
+// ExportFilterEngine, so the engine filters the result itself.
 func (Handler) Export(_ context.Context, _ KeyValue) ([]KeyValue, error) {
 	store, err := load()
 	if err != nil {
 		return nil, err
 	}
-	instances := make([]KeyValue, 0, len(store))
-	for key, value := range store {
-		instances = append(instances, KeyValue{Key: key, Value: value})
+	keys := make([]string, 0, len(store))
+	for key := range store {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	instances := make([]KeyValue, 0, len(keys))
+	for _, key := range keys {
+		instances = append(instances, KeyValue{Key: key, Value: store[key]})
 	}
 	return instances, nil
 }
@@ -131,5 +160,7 @@ func Resource() *dsc.Resource[KeyValue] {
 		Description: "Manages keys in a JSON-file-backed key-value store.",
 		Tags:        []string{"example", "kv"},
 		SetReturn:   dsc.SetReturnStateAndDiff,
+		// Export returns everything; the engine applies any export filter.
+		ExportFilter: dsc.ExportFilterEngine,
 	})
 }

@@ -12,6 +12,13 @@ import (
 // matches Test semantics, where the user only specifies the subset of
 // properties they care about. Canonical properties (leading underscore) are
 // skipped. Both values may be structs or raw JSON maps.
+//
+// A desired property that holds a secure value is skipped as well: the
+// engine's secure wrapper object, which is also how a [SecureString] field
+// marshals, has no counterpart in an actual state that never returns the
+// secret. The engine's own test skips secure values the same way. A handler
+// that can verify a secret compares it itself and adds the property name to
+// the result.
 func CompareStates(desired, actual any) []string {
 	desiredMap, ok1 := toJSONMap(desired)
 	actualMap, ok2 := toJSONMap(actual)
@@ -21,7 +28,7 @@ func CompareStates(desired, actual any) []string {
 
 	var differing []string
 	for key, desiredVal := range desiredMap {
-		if strings.HasPrefix(key, "_") {
+		if strings.HasPrefix(key, "_") || isSecureValue(desiredVal) {
 			continue
 		}
 		actualVal, ok := actualMap[key]
@@ -66,6 +73,23 @@ func CompareAllStates(before, after any) []string {
 	}
 	sort.Strings(differing)
 	return differing
+}
+
+// isSecureValue reports whether a raw JSON value is the engine's secure
+// wrapper: an object whose only key is secureString or secureObject.
+func isSecureValue(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var wrapper map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &wrapper); err != nil || len(wrapper) != 1 {
+		return false
+	}
+	for key := range wrapper {
+		return key == secureStringKey || key == secureObjectKey
+	}
+	return false
 }
 
 // toJSONMap round-trips a value through JSON into a map of raw property

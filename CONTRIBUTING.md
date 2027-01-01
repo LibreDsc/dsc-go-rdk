@@ -10,7 +10,7 @@ Before contributing, ensure you have:
 |---------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Go**                    | **Minimum `go 1.26`** (see the `go` line in `go.mod`; use that version or newer).                                                                                                                                                                                 |
 | **gofmt**                 | Ships with Go. Run `gofmt -s -w .` before committing; CI-equivalent checks assume `gofmt -s` clean code.                                                                                                                                                          |
-| **Microsoft DSC** (`dsc`) | Optional — only needed for the engine round-trip integration test. The test skips itself when `dsc` is not on `PATH`. Install via the [DSC releases](https://github.com/PowerShell/DSC/releases) or on Windows: `Install-PSResource -Name PSDSC; Install-DscExe`. |
+| **Microsoft DSC** (`dsc`) | Optional — only needed for the engine round-trip integration test, which needs DSC 3.2 or later. The test skips itself when `dsc` is not on `PATH`. Install via the [DSC releases](https://github.com/PowerShell/DSC/releases) or on Windows: `Install-PSResource -Name PSDSC; Install-DscExe`. |
 
 No other tooling is required — the library has no dependencies beyond the Go standard library.
 
@@ -78,6 +78,14 @@ go test -run TestDscEngineRoundTrip -v .
 
 Without `dsc` installed the test skips itself, so a plain `go test ./...` always works. It also skips in `-short` mode.
 
+To test against a specific engine build, for example a preview, point `DSC_GO_RDK_TEST_DSC` at its executable:
+
+```bash
+DSC_GO_RDK_TEST_DSC=/path/to/dsc go test -run TestDscEngineRoundTrip -v .
+```
+
+The test runs the engine in a temporary directory and only uses features that DSC 3.2 has. When you change what a generated manifest contains, also load it with the oldest engine you can get: the engine rejects a manifest with a top-level field it does not know.
+
 ### 5. Run examples
 
 ```bash
@@ -86,7 +94,7 @@ go build -o kvstore .
 ./kvstore manifest --out-dir .
 ```
 
-See [examples/kvstore/README.md](examples/kvstore/README.md) for a full `dsc.exe` walkthrough, and [examples/multihost](examples/multihost) for a binary hosting multiple resources.
+See [examples/kvstore/README.md](examples/kvstore/README.md) for a full `dsc.exe` walkthrough, and [examples/multihost](examples/multihost) for a binary hosting multiple resources, including one with a secret property.
 
 ## Ways to Contribute
 
@@ -148,6 +156,8 @@ Using the library and ran into issues, unclear docs, or confusing behavior? **Ra
 5. **Scope**
    - Keep changes focused. For larger work, consider splitting into multiple PRs.
    - New capabilities should follow the existing pattern: an interface in [interfaces.go](interfaces.go), dispatch in the runner, and a matching manifest section.
+   - Default manifests must stay loadable by DSC 3.2. Anything a newer engine is needed for goes behind an option (`ManifestOptions` exists for that) and is listed with its minimum version in the README.
+   - The engine validates what a resource returns against its schema. A property the library adds to output, such as a canonical `_name` or `_inDesiredState`, must also be declared in the generated schema.
 
 ## Releasing (maintainers only)
 

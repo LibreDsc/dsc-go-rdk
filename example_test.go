@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 
 	dsc "github.com/LibreDsc/dsc-go-rdk"
 )
@@ -17,7 +18,11 @@ type Site struct {
 	Port int    `json:"port,omitempty" description:"The listening port."`
 }
 
-// SiteHandler implements Gettable and Settable over an in-memory store.
+// ExportName names an exported instance after the site.
+func (s Site) ExportName() string { return s.Name }
+
+// SiteHandler implements Gettable, Settable, Deletable, WhatIfDeletable, and
+// Exportable over an in-memory store.
 type SiteHandler struct{ store map[string]int }
 
 func (h *SiteHandler) Get(_ context.Context, in Site) (Site, error) {
@@ -31,6 +36,32 @@ func (h *SiteHandler) Get(_ context.Context, in Site) (Site, error) {
 func (h *SiteHandler) Set(_ context.Context, desired Site) (Site, error) {
 	h.store[desired.Name] = desired.Port
 	return Site{Name: desired.Name, Port: desired.Port}, nil
+}
+
+func (h *SiteHandler) Delete(_ context.Context, in Site) error {
+	delete(h.store, in.Name)
+	return nil
+}
+
+// DeleteWhatIf describes what Delete would do, without doing it.
+func (h *SiteHandler) DeleteWhatIf(_ context.Context, in Site) ([]string, error) {
+	if _, ok := h.store[in.Name]; !ok {
+		return nil, nil // nothing to delete
+	}
+	return []string{fmt.Sprintf("Would delete site %s", in.Name)}, nil
+}
+
+func (h *SiteHandler) Export(_ context.Context, _ Site) ([]Site, error) {
+	names := make([]string, 0, len(h.store))
+	for name := range h.store {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	sites := make([]Site, 0, len(names))
+	for _, name := range names {
+		sites = append(sites, Site{Name: name, Port: h.store[name]})
+	}
+	return sites, nil
 }
 
 // ExampleNewResource shows the complete lifecycle of a single-resource
@@ -119,4 +150,81 @@ func ExampleNewManager() {
 	}
 	// Output:
 	// Example.Web/Site
+}
+
+// ExampleWhatIfDeletable shows the answer to `delete --what-if`: the messages
+// DeleteWhatIf returned, which the engine reports as the prediction. Nothing
+// is deleted.
+func ExampleWhatIfDeletable() {
+	handler := &SiteHandler{store: map[string]int{"blog": 8080}}
+	r := dsc.MustResource[Site](handler, dsc.ResourceConfig{
+		Type:    "Example.Web/Site",
+		Version: "1.0.0",
+	})
+
+	r.Run("sitectl", []string{"delete", "--what-if", "--input", `{"name":"blog"}`})
+	fmt.Println("sites left:", len(handler.store))
+	// Output:
+	// {"_metadata":{"whatIf":["Would delete site blog"]}}
+	// sites left: 1
+}
+
+// ExampleExportNamer shows export output: one JSON line per instance, each
+// carrying the canonical _name property the engine names the instance by.
+func ExampleExportNamer() {
+	handler := &SiteHandler{store: map[string]int{"blog": 8080, "shop": 8443}}
+	r := dsc.MustResource[Site](handler, dsc.ResourceConfig{
+		Type:    "Example.Web/Site",
+		Version: "1.0.0",
+	})
+
+	r.Run("sitectl", []string{"export", "--input", `{}`})
+	// Output:
+	// {"_name":"blog","name":"blog","port":8080}
+	// {"_name":"shop","name":"shop","port":8443}
+}
+
+// ExampleSecureString shows a secret property: it accepts a plain string or
+// the engine's secure wrapper, prints as a placeholder, and is written in the
+// wrapper form, which the engine redacts.
+func ExampleSecureString() {
+	type Credential struct {
+		Name  string           `json:"name"`
+		Token dsc.SecureString `json:"token,omitempty"`
+	}
+
+	var plain, wrapped Credential
+	_ = json.Unmarshal([]byte(`{"name":"api","token":"s3cr3t"}`), &plain)
+	_ = json.Unmarshal([]byte(`{"name":"api","token":{"secureString":"s3cr3t"}}`), &wrapped)
+	fmt.Println("same secret:", plain.Token.Value() == wrapped.Token.Value())
+
+	fmt.Printf("logged: %v\n", wrapped)
+
+	out, _ := json.Marshal(wrapped)
+	fmt.Println("output:", string(out))
+	// Output:
+	// same secret: true
+	// logged: {api <secureValue>}
+	// output: {"name":"api","token":{"secureString":"s3cr3t"}}
+}
+
+// ExampleGenerateSchema_tags shows the options of the dsc struct tag.
+func ExampleGenerateSchema_tags() {
+	type Cluster struct {
+		Name  string `json:"name"`
+		ID    string `json:"id,omitempty" dsc:"readOnly"`
+		State string `json:"state,omitempty" enum:"RUNNING,STOPPED" dsc:"readOnly,openEnum"`
+	}
+	schema, _ := dsc.GenerateSchema[Cluster](dsc.SchemaOptions{})
+	props := schema["properties"].(map[string]any)
+
+	id, _ := json.Marshal(props["id"])
+	fmt.Println("id:", string(id))
+	// An open enum documents the known values and accepts any other string,
+	// so a new state reported by the service still validates.
+	state, _ := json.Marshal(props["state"])
+	fmt.Println("state:", string(state))
+	// Output:
+	// id: {"readOnly":true,"type":"string"}
+	// state: {"anyOf":[{"enum":["RUNNING","STOPPED"]},{"type":"string"}],"readOnly":true,"type":"string"}
 }
