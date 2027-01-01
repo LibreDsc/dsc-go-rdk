@@ -12,35 +12,51 @@ const ManifestSchemaURI = "https://aka.ms/dsc/schemas/v3/bundled/resource/manife
 // Manifest is the *.dsc.resource.json document that makes a resource
 // discoverable by the DSC engine.
 type Manifest struct {
-	SchemaURI   string             `json:"$schema"`
-	Type        string             `json:"type"`
-	Version     string             `json:"version"`
-	Description string             `json:"description,omitempty"`
-	Tags        []string           `json:"tags,omitempty"`
-	Get         *ManifestMethod    `json:"get,omitempty"`
-	Set         *ManifestSetMethod `json:"set,omitempty"`
+	SchemaURI          string             `json:"$schema"`
+	Type               string             `json:"type"`
+	Version            string             `json:"version"`
+	Kind               string             `json:"kind,omitempty"`
+	Description        string             `json:"description,omitempty"`
+	Author             string             `json:"author,omitempty"`
+	Tags               []string           `json:"tags,omitempty"`
+	Condition          string             `json:"condition,omitempty"`
+	DeprecationMessage string             `json:"deprecationMessage,omitempty"`
+	Get                *ManifestMethod    `json:"get,omitempty"`
+	Set                *ManifestSetMethod `json:"set,omitempty"`
 	// WhatIf is the deprecated dedicated what-if method. The engine warns
 	// when it is used; generated manifests advertise what-if support through
 	// a [WhatIfArg] in the set (and delete) args instead. The field remains
 	// so hand-written manifests still round-trip.
-	WhatIf    *ManifestSetMethod  `json:"whatIf,omitempty"`
-	Test      *ManifestTestMethod `json:"test,omitempty"`
-	Delete    *ManifestMethod     `json:"delete,omitempty"`
-	Export    *ManifestMethod     `json:"export,omitempty"`
-	ExitCodes map[string]string   `json:"exitCodes,omitempty"`
-	Schema    *ManifestSchema     `json:"schema,omitempty"`
+	WhatIf    *ManifestSetMethod    `json:"whatIf,omitempty"`
+	Test      *ManifestTestMethod   `json:"test,omitempty"`
+	Delete    *ManifestDeleteMethod `json:"delete,omitempty"`
+	Export    *ManifestExportMethod `json:"export,omitempty"`
+	ExitCodes map[string]string     `json:"exitCodes,omitempty"`
+	Schema    *ManifestSchema       `json:"schema,omitempty"`
+	Metadata  map[string]any        `json:"metadata,omitempty"`
 }
+
+// ManifestKindExporter is the manifest kind of an exporter resource.
+const ManifestKindExporter = "exporter"
+
+// InputStdin is the manifest input kind generated manifests use: the engine
+// writes the instance JSON to the command's stdin. Unlike a JSON input
+// argument, it keeps secrets out of the process command line and has no
+// length limit.
+const InputStdin = "stdin"
 
 // ManifestMethod describes how the engine invokes one operation.
 type ManifestMethod struct {
 	Executable string `json:"executable"`
 	Args       []Arg  `json:"args,omitempty"`
+	Input      string `json:"input,omitempty"`
 }
 
 // ManifestSetMethod is ManifestMethod plus the set-specific fields.
 type ManifestSetMethod struct {
 	Executable        string `json:"executable"`
 	Args              []Arg  `json:"args,omitempty"`
+	Input             string `json:"input,omitempty"`
 	ImplementsPretest bool   `json:"implementsPretest,omitempty"`
 	HandlesExist      bool   `json:"handlesExist,omitempty"`
 	Return            string `json:"return,omitempty"`
@@ -55,7 +71,26 @@ type ManifestSetMethod struct {
 type ManifestTestMethod struct {
 	Executable string `json:"executable"`
 	Args       []Arg  `json:"args,omitempty"`
+	Input      string `json:"input,omitempty"`
 	Return     string `json:"return,omitempty"`
+}
+
+// ManifestDeleteMethod is ManifestMethod plus the delete-specific fields.
+type ManifestDeleteMethod struct {
+	Executable string `json:"executable"`
+	Args       []Arg  `json:"args,omitempty"`
+	Input      string `json:"input,omitempty"`
+}
+
+// ManifestExportMethod is ManifestMethod plus the export filtering
+// declaration (DSC 3.3+). SupportsFiltering and Schema are mutually
+// exclusive.
+type ManifestExportMethod struct {
+	Executable        string          `json:"executable"`
+	Args              []Arg           `json:"args,omitempty"`
+	Input             string          `json:"input,omitempty"`
+	SupportsFiltering *bool           `json:"supportsFiltering,omitempty"`
+	Schema            *ManifestSchema `json:"schema,omitempty"`
 }
 
 // ManifestSchema carries the embedded instance schema.
@@ -153,9 +188,9 @@ func testReturnString(k TestReturnKind) string {
 }
 
 // methodArgs builds the args array for one operation: the subcommand, the
-// --resource selector in multi-resource mode, extra flags, and the JSON
-// input argument (skipped for withInput=false, e.g. schema).
-func methodArgs(op operation, resourceType string, multi bool, withInput bool, mandatory bool, extra ...string) []Arg {
+// --resource selector in multi-resource mode, and extra flags. The instance
+// JSON is not an argument: it arrives on stdin (see [InputStdin]).
+func methodArgs(op operation, resourceType string, multi bool, extra ...string) []Arg {
 	args := []Arg{StringArg(string(op))}
 	if multi {
 		args = append(args, StringArg("--resource"), StringArg(resourceType))
@@ -163,32 +198,33 @@ func methodArgs(op operation, resourceType string, multi bool, withInput bool, m
 	for _, e := range extra {
 		args = append(args, StringArg(e))
 	}
-	if withInput {
-		args = append(args, JSONInputArg("--input", mandatory))
-	}
 	return args
 }
 
 // buildManifest produces the resource's manifest for a binary named
 // executable. multi selects the multi-resource argument shape (a --resource
 // selector in every args array).
-func (r *Resource[T]) buildManifest(executable string, multi bool) *Manifest {
+func (r *Resource[T]) buildManifest(executable string, multi bool, _ ManifestOptions) *Manifest {
 	m := &Manifest{
-		SchemaURI:   ManifestSchemaURI,
-		Type:        r.cfg.Type,
-		Version:     r.cfg.Version,
-		Description: r.cfg.Description,
-		Tags:        r.cfg.Tags,
-		ExitCodes:   mergeExitCodes(r.cfg.ExitCodes),
-		Schema:      &ManifestSchema{Embedded: r.schema},
+		SchemaURI:          ManifestSchemaURI,
+		Type:               r.cfg.Type,
+		Version:            r.cfg.Version,
+		Description:        r.cfg.Description,
+		Author:             r.cfg.Author,
+		Tags:               r.cfg.Tags,
+		Condition:          r.cfg.Condition,
+		DeprecationMessage: r.cfg.DeprecationMessage,
+		ExitCodes:          mergeExitCodes(r.cfg.ExitCodes),
+		Schema:             &ManifestSchema{Embedded: r.schema},
+		Metadata:           r.cfg.Metadata,
 		Get: &ManifestMethod{
 			Executable: executable,
-			Args:       methodArgs(opGet, r.cfg.Type, multi, true, true),
+			Args:       methodArgs(opGet, r.cfg.Type, multi),
+			Input:      InputStdin,
 		},
 	}
-
 	if r.settable() {
-		setArgs := methodArgs(opSet, r.cfg.Type, multi, true, true)
+		setArgs := methodArgs(opSet, r.cfg.Type, multi)
 		if r.whatIf != nil {
 			// The whatIfArg entry both advertises native what-if capability
 			// and names the flag the engine appends in what-if mode. It
@@ -198,6 +234,7 @@ func (r *Resource[T]) buildManifest(executable string, multi bool) *Manifest {
 		m.Set = &ManifestSetMethod{
 			Executable:        executable,
 			Args:              setArgs,
+			Input:             InputStdin,
 			ImplementsPretest: r.cfg.ImplementsPretest,
 			HandlesExist:      r.cfg.HandlesExist,
 			Return:            setReturnString(r.cfg.SetReturn),
@@ -206,25 +243,39 @@ func (r *Resource[T]) buildManifest(executable string, multi bool) *Manifest {
 	if r.hasTest() {
 		m.Test = &ManifestTestMethod{
 			Executable: executable,
-			Args:       methodArgs(opTest, r.cfg.Type, multi, true, true),
+			Args:       methodArgs(opTest, r.cfg.Type, multi),
+			Input:      InputStdin,
 			Return:     testReturnString(r.cfg.TestReturn),
 		}
 	}
 	if r.deleter != nil {
-		deleteArgs := methodArgs(opDelete, r.cfg.Type, multi, true, true)
+		deleteArgs := methodArgs(opDelete, r.cfg.Type, multi)
 		if r.whatIfDel != nil {
 			deleteArgs = append(deleteArgs, WhatIfArg("--what-if"))
 		}
-		m.Delete = &ManifestMethod{
+		m.Delete = &ManifestDeleteMethod{
 			Executable: executable,
 			Args:       deleteArgs,
+			Input:      InputStdin,
 		}
 	}
 	if r.porter != nil {
-		m.Export = &ManifestMethod{
+		export := &ManifestExportMethod{
 			Executable: executable,
-			Args:       methodArgs(opExport, r.cfg.Type, multi, true, false),
+			Args:       methodArgs(opExport, r.cfg.Type, multi),
+			Input:      InputStdin,
 		}
+		switch {
+		case r.cfg.ExportSchema != nil:
+			export.Schema = &ManifestSchema{Embedded: r.cfg.ExportSchema}
+		case r.cfg.ExportFilter == ExportFilterEngine:
+			no := false
+			export.SupportsFiltering = &no
+		case r.cfg.ExportFilter == ExportFilterNative:
+			yes := true
+			export.SupportsFiltering = &yes
+		}
+		m.Export = export
 	}
 	return m
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 )
 
@@ -62,12 +63,64 @@ type ResourceConfig struct {
 
 	// Schema, when non-nil, replaces the generated instance schema entirely
 	// (any JSON-marshalable schema document). Mutually exclusive with
-	// SchemaOptions.
+	// SchemaOptions. The document must then declare the canonical properties
+	// the resource returns itself: _exist, _name for an [ExportNamer], and
+	// _inDesiredState when the resource has a test operation.
 	Schema any
 
 	// ExitCodes maps handler errors to custom exit codes, checked in order.
 	ExitCodes []ExitCodeRule
+
+	// Author of the resource, surfaced in the manifest. Empty falls back to
+	// the manager-wide author set with [WithAuthor].
+	Author string
+
+	// DeprecationMessage marks the resource as deprecated. The engine shows
+	// the message as a warning whenever the resource is used (DSC 3.2+).
+	DeprecationMessage string
+
+	// Condition is an optional DSC expression, such as
+	// "[equals(context().os.family, 'Windows')]". When it evaluates to
+	// false, the engine skips the resource during discovery (DSC 3.2+).
+	Condition string
+
+	// Metadata is free-form data written to the manifest's metadata field.
+	Metadata map[string]any
+
+	// ExportFilter declares who filters export results when the caller
+	// provides input for the export operation. See [ExportFilterKind].
+	ExportFilter ExportFilterKind
+
+	// ExportSchema, when non-nil, is the JSON Schema (any JSON-marshalable
+	// document) the engine validates export input against, instead of the
+	// instance schema. Use it when Export accepts a filter whose shape
+	// differs from a full instance, for example one without the required
+	// properties. Implies native filtering; not valid with
+	// [ExportFilterEngine]. Requires DSC 3.3+.
+	ExportSchema any
 }
+
+// ExportFilterKind declares how input for the export operation is handled,
+// mirroring the manifest export.supportsFiltering field (DSC 3.3+; older
+// engines ignore the field and pass the input through).
+type ExportFilterKind int
+
+const (
+	// ExportFilterDefault writes no declaration. The engine validates the
+	// input against the instance schema and passes it to Export.
+	ExportFilterDefault ExportFilterKind = iota
+
+	// ExportFilterEngine declares supportsFiltering:false. Export returns
+	// every instance and the engine filters them against the input itself:
+	// properties combine with AND, strings compare case-insensitively with
+	// * wildcards, and an array of filter objects combines with OR. Choose
+	// this when Export ignores its filter argument.
+	ExportFilterEngine
+
+	// ExportFilterNative declares supportsFiltering:true. Export receives
+	// the input and applies it itself.
+	ExportFilterNative
+)
 
 // Resource binds a handler implementing capability interfaces over state
 // struct T to its ResourceConfig. Create with [NewResource] or
@@ -127,6 +180,12 @@ func NewResource[T any](handler Gettable[T], cfg ResourceConfig) (*Resource[T], 
 	if cfg.SynthesizeTest && r.tester != nil {
 		return nil, fmt.Errorf("dsc: %s: SynthesizeTest conflicts with the handler's own Testable implementation", cfg.Type)
 	}
+	if (cfg.ExportFilter != ExportFilterDefault || cfg.ExportSchema != nil) && r.porter == nil {
+		return nil, fmt.Errorf("dsc: %s: ExportFilter/ExportSchema require an Exportable handler", cfg.Type)
+	}
+	if cfg.ExportSchema != nil && cfg.ExportFilter == ExportFilterEngine {
+		return nil, fmt.Errorf("dsc: %s: ExportSchema describes input for native filtering and conflicts with ExportFilterEngine", cfg.Type)
+	}
 
 	if cfg.Schema != nil {
 		if cfg.SchemaOptions.Descriptions != nil || cfg.SchemaOptions.SchemaDescription != "" ||
@@ -135,7 +194,8 @@ func NewResource[T any](handler Gettable[T], cfg ResourceConfig) (*Resource[T], 
 		}
 		r.schema = cfg.Schema
 	} else {
-		schema, err := GenerateSchema[T](cfg.SchemaOptions)
+		var zero T
+		schema, err := generateSchema(reflect.TypeOf(zero), cfg.SchemaOptions, r.hasTest())
 		if err != nil {
 			return nil, fmt.Errorf("dsc: %s: %w", cfg.Type, err)
 		}
@@ -182,10 +242,15 @@ const (
 // plumbing stays inside Resource[T]'s methods, where T is statically known.
 type resource interface {
 	typeName() string
-	buildManifest(executable string, multi bool) *Manifest
+	buildManifest(executable string, multi bool, opts ManifestOptions) *Manifest
 	schemaDocument() any
 	run(ctx context.Context, op operation, input json.RawMessage, whatIf bool, out io.Writer) error
 	exitCodeFor(err error, fallback ExitCode) ExitCode
+	// exportable reports whether the resource implements export.
+	exportable() bool
+	// exportStates runs Export and returns every instance as a JSON object,
+	// including the canonical _name property when the state type provides one.
+	exportStates(ctx context.Context, filter json.RawMessage) ([]map[string]any, error)
 }
 
 func (r *Resource[T]) typeName() string    { return r.cfg.Type }

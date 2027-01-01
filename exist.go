@@ -1,5 +1,32 @@
 package dsc
 
+// Canonical DSC properties. Their names start with an underscore and the
+// engine gives each a fixed meaning. The library handles them as follows:
+//
+//   - _exist: model it by embedding [ExistProperty] in the state struct.
+//   - _inDesiredState: added to test output by the library, derived from
+//     [TestResult], and declared in the generated schema of every resource
+//     that has a test operation, as the engine requires.
+//   - _name: added to export output by the library when the state type
+//     implements [ExportNamer], and declared in its generated schema; the
+//     engine uses it as the name of the exported instance.
+//   - _metadata: passed through by the library. When the input instance
+//     carries _metadata (the engine sends the metadata field of a
+//     configuration instance this way to every resource whose schema accepts
+//     it), get, test, and set return the same value in their state. Without
+//     the echo the engine would compare the desired _metadata against a state
+//     that lacks it and report the instance as never in the desired state. A
+//     state type that declares its own _metadata property keeps its values;
+//     the input's other keys are added next to them. Delete answers what-if
+//     with its own _metadata.whatIf (see [WhatIfDeletable]), and export never
+//     carries it.
+const (
+	existProperty          = "_exist"
+	inDesiredStateProperty = "_inDesiredState"
+	nameProperty           = "_name"
+	metadataProperty       = "_metadata"
+)
+
 // ExistProperty models the canonical DSC _exist property. Embed it in a state
 // struct to declare that instances can be created and removed:
 //
