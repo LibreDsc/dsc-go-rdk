@@ -79,7 +79,7 @@ func (r *Resource[T]) runTest(ctx context.Context, input json.RawMessage, out io
 		// specify are never compared, regardless of omitempty tagging.
 		result = TestResult[T]{
 			ActualState:         actual,
-			DifferingProperties: withoutWriteOnly(CompareStates(input, actual), r.schema),
+			DifferingProperties: synthesizedDiff(input, actual, r.schema),
 		}
 	default:
 		return NewExitCodeErrorf(ExitError, "resource %s does not implement test", r.cfg.Type)
@@ -192,6 +192,47 @@ func (r *Resource[T]) changedProperties(ctx context.Context, desired, after T, w
 	}
 	_ = whatIf
 	return CompareAllStates(current, after)
+}
+
+// synthesizedDiff is the comparison behind the synthesized test. Existence
+// is settled first, because [CompareStates] skips canonical properties:
+//
+//   - desired absent, actually absent: in the desired state, whatever other
+//     properties the caller specified;
+//   - desired and actual existence disagree: "_exist" differs, and nothing
+//     else is reported, since the properties of an instance that is or should
+//     be absent carry no meaning;
+//   - both present: the properties the caller specified are compared.
+//
+// An omitted _exist means the instance exists or should exist, on both
+// sides, so a state type without the property is compared as before.
+func synthesizedDiff(input json.RawMessage, actual any, schema any) []string {
+	desiredExists, actualExists := existsIn(input), existsIn(actual)
+	switch {
+	case !desiredExists && !actualExists:
+		return nil
+	case desiredExists != actualExists:
+		return []string{existProperty}
+	}
+	return withoutWriteOnly(CompareStates(input, actual), schema)
+}
+
+// existsIn reads the canonical _exist property of a state, which is a struct
+// or raw JSON. Anything but an explicit false counts as existing.
+func existsIn(state any) bool {
+	props, ok := toJSONMap(state)
+	if !ok {
+		return true
+	}
+	raw, ok := props[existProperty]
+	if !ok {
+		return true
+	}
+	var exists bool
+	if err := json.Unmarshal(raw, &exists); err != nil {
+		return true
+	}
+	return exists
 }
 
 // withoutWriteOnly drops the properties the instance schema marks writeOnly
