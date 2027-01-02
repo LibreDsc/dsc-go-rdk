@@ -115,6 +115,9 @@ Notes:
   engine runs its synthetic test (strict property comparison). Set
   `ResourceConfig.SynthesizeTest` to let the library implement and advertise
   test instead (Get + subset comparison of the properties the caller specified).
+  Existence is settled first: when `_exist` disagrees between the desired and
+  the actual state, only `_exist` is reported, and an instance that is absent
+  and should be absent is in the desired state.
 - **`Set` diffing.** With `SetReturn: SetReturnStateAndDiff` the library
   captures a before state via `Get`, applies `Set`, and diffs the two. An
   absent instance (`_exist:false` before state) counts every property as

@@ -251,6 +251,67 @@ func TestRunTestSynthesized(t *testing.T) {
 	}
 }
 
+// The synthesized test settles existence before it compares properties:
+// CompareStates skips canonical properties, so without this an instance that
+// should be absent but is present would pass.
+func TestRunTestSynthesizedExistence(t *testing.T) {
+	cases := []struct {
+		name          string
+		input         string
+		wantDesired   bool
+		wantDiffering string
+	}{
+		{"present, should be present", `{"key":"a","value":"1"}`, true, `[]`},
+		{"present, explicit _exist true", `{"key":"a","value":"1","_exist":true}`, true, `[]`},
+		{"present, should be absent", `{"key":"a","_exist":false}`, false, `["_exist"]`},
+		{"present, should be absent, stale value", `{"key":"a","value":"other","_exist":false}`, false, `["_exist"]`},
+		{"absent, should be present", `{"key":"missing","value":"1"}`, false, `["_exist"]`},
+		{"absent, should be present without value", `{"key":"missing"}`, false, `["_exist"]`},
+		{"absent, should be absent", `{"key":"missing","_exist":false}`, true, `[]`},
+		{"absent, should be absent, stale value", `{"key":"missing","value":"1","_exist":false}`, true, `[]`},
+		{"present, value differs", `{"key":"a","value":"2"}`, false, `["value"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newKVHandler(map[string]string{"a": "1"})
+			r := kvResource(t, h, ResourceConfig{SynthesizeTest: true, TestReturn: TestReturnStateAndDiff})
+			out, err := runOp(t, r, opTest, tc.input, false)
+			if err != nil {
+				t.Fatalf("test: %v", err)
+			}
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("want state and diff lines, got %q", out)
+			}
+			var state map[string]any
+			if err := json.Unmarshal([]byte(lines[0]), &state); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if state["_inDesiredState"] != tc.wantDesired {
+				t.Errorf("_inDesiredState = %v, want %v", state["_inDesiredState"], tc.wantDesired)
+			}
+			if lines[1] != tc.wantDiffering {
+				t.Errorf("differing = %s, want %s", lines[1], tc.wantDiffering)
+			}
+		})
+	}
+}
+
+// A state type that does not model _exist is compared as before.
+func TestSynthesizedDiffWithoutExistProperty(t *testing.T) {
+	type plain struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	}
+	got := synthesizedDiff(json.RawMessage(`{"key":"a","value":"2"}`), plain{Key: "a", Value: "1"}, nil)
+	if len(got) != 1 || got[0] != "value" {
+		t.Errorf("differing = %v, want [value]", got)
+	}
+	if got := synthesizedDiff(json.RawMessage(`{"key":"a","value":"1"}`), plain{Key: "a", Value: "1"}, nil); len(got) != 0 {
+		t.Errorf("differing = %v, want none", got)
+	}
+}
+
 func TestRunTestOwnImplementationStateAndDiff(t *testing.T) {
 	h := testerHandler{newKVHandler(map[string]string{"a": "1"})}
 	r := kvResource(t, h, ResourceConfig{TestReturn: TestReturnStateAndDiff})

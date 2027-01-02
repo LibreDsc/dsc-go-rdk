@@ -56,6 +56,11 @@ type ResourceConfig struct {
 	// [CompareStates]) and advertise it in the manifest even though the
 	// handler has no [Testable]. Without it, resources lacking Testable omit
 	// test from the manifest and the engine synthesizes the test itself.
+	//
+	// The synthesized test settles existence before it compares properties:
+	// when _exist disagrees between the desired and the actual state, only
+	// "_exist" is reported as differing, and an instance that is absent and
+	// should be absent is in the desired state.
 	SynthesizeTest bool
 
 	// SchemaOptions customizes the generated instance schema.
